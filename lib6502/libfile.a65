@@ -244,9 +244,10 @@ foundfd	lda #8			; lock temporarily
 
 	ldx #SEND_FM
 	jsr SEND
+	bcs nofs1		; no such drive: nobody is going to answer
 	sec
 	jsr XRECEIVE
-
+nofs1
 	cmp #E_OK
 	bne fserr
 
@@ -1375,9 +1376,10 @@ no2nd
 
 	ldx #SEND_FM
 	jsr SEND
+	bcs nofs2		; no such drive
 	sec
 	jsr XRECEIVE
-
+nofs2
 	pha
 	ldx #SEM_SENDBUF
 	jsr VSEM
@@ -1476,9 +1478,10 @@ foundfd lda #8                  ; lock temporarily
 	lda #FS_OPEN_DR
         ldx #SEND_FM
         jsr SEND
+        bcs nofs		; no such drive
         sec
         jsr XRECEIVE
-        cmp #E_OK
+nofs    cmp #E_OK
         bne fserr
 
         ldx #SEM_SENDBUF
