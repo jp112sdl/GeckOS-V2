@@ -60,6 +60,15 @@
  * for it: clk_get, c=0 when clk_bcd holds seconds, minutes, hours,
  * weekday, day, month and year, BCD, the year from 2000.
  *
+ * If INIT_ALT is defined, a ROM entry with PK_ALT in its type is started
+ * only if the entry before it could not be: "c:lsh" first, and "b:lsh",
+ * with PK_ALT, when there is no disk in c:. With INIT_BELL the two count
+ * as one failure at most. A filesystem or daemon that is started but then
+ * finds it cannot run says so by setting init_failed to $c0, while it
+ * still holds the send buffer it was started with; that is no failure.
+ * And "Received sigchld" is said only of a program that runs and will be
+ * started again, not of one that could not be started.
+ *
  * If INIT_LIB6502 is defined, then PK_LIB ROM entries are supported and
  * started with the lib6502 forkto call - or at least with an undocumented
  * derivate... (argh, horrible code...).
@@ -118,6 +127,13 @@ actbank	.byt 0
 #ifdef INIT_BELL
 	.data
 failcnt	.byt 0		; entries that could not be started
+	.text
+#endif
+
+#ifdef INIT_ALT
+	.data
+&&init_failed .byt 0	; bit 7: the last entry could not be started,
+			; bit 6: and that is not in failcnt
 	.text
 #endif
 
@@ -313,7 +329,34 @@ one	  lda #7
 	  jmp TERM
 #endif
 
-slx1	jsr dostart
+slx1
+#ifdef INIT_ALT
+	.(
+	ldy #P_KIND+2
+	lda (pz),y
+	and #PK_ALT
+	beq go
+	sec			; what was started last holds the send buffer
+	ldx #SEM_SENDBUF	; until it is up, and has set init_failed by
+	jsr PSEM2		; then if it could not
+	ldx #SEM_SENDBUF
+	jsr VSEM
+	bit init_failed
+	bpl norestart		; it runs: this one is not needed
+#ifdef INIT_BELL
+	bvs go
+	dec failcnt		; this one makes up for it
+#endif
+go	.)
+#endif
+	jsr dostart
+#ifdef INIT_ALT
+	php
+	lda #0
+	ror
+	sta init_failed
+	plp
+#endif
 #ifdef INIT_BELL
 	.(
 	bcc ok
@@ -472,7 +515,11 @@ dostart	  .(
           ldy #P_KIND+2
           lda (pz),y
           bpl slx2
+#ifdef INIT_ALT
+          and #$1f
+#else
           and #$3f
+#endif
           cmp #PK_PRG
           beq iprg
           cmp #PK_FS
@@ -596,6 +643,10 @@ end
 
 	.(
 
+#ifdef INIT_CLOCK
+	/* behind the registers of clk_bcd, from seconds to year */
+&clksep	.byt 13, ":", ":", 0, " ", "-", "-"
+#endif
 m0	.asc "Init V1.0 booting",13,10, 0
 m1	.asc "Start ",34,0
 m2=0
@@ -603,10 +654,6 @@ m3	.asc 34,":",0
 m4	.asc " failed!",13,10,0
 m5	.asc " ok!",13,10,0
 m6	.asc "Couldn't alloc streams!",13,10,0
-#ifdef INIT_CLOCK
-	/* behind the registers of clk_bcd, from seconds to year */
-&clksep	.byt 13, ":", ":", 0, " ", "-", "-"
-#endif
 #ifdef INIT_RESTART
 m7	.asc 13,10, "Received sigchld from ",0
 m8 	=m7-3	; CRLF
@@ -739,17 +786,43 @@ nocont	tsx
 	beq end
 
 #ifdef INIT_VERBOSE
+#ifndef INIT_ALT
 	ldx #7
 	jsr itout
+#endif
 #endif
 	ldx #0	; start check with PID 0
 loop	sec	; check for died processes
 	jsr CHECKCHLD2
 	bcs end
+#ifdef INIT_ALT
+	; Only the programs that run and are started again count, pid has
+	; them. One that could not be started has been told about with
+	; "failed!" - and the alternative that is started next may well
+	; get its task number.
+	.(
+	pha
+	txa
+	ldy #INIT_MAXRESTART-1
+tr	cmp pid,y
+	beq runs
+	dey
+	bpl tr
+	pla
+	jmp loop
+runs	pla
+	.)
+#endif
 #ifdef INIT_VERBOSE
 	pha	; error code
 	txa 
 	pha	; task id
+#ifdef INIT_ALT
+	ldx #7
+	jsr itout
+	tsx
+	lda $0101,x
+#endif
 	jsr hexout
 	jsr crlfout
 	tsx
@@ -760,6 +833,9 @@ loop	sec	; check for died processes
 	lda $0102,x
 	jsr strerror
 	jsr strout
+#endif
+#ifdef INIT_ALT
+	jsr crlfout
 #endif
 	pla
 	tax
@@ -779,8 +855,10 @@ l1	plp			/* TODO: give message if overflow */
 	jmp loop
 end
 #ifdef INIT_VERBOSE
+#ifndef INIT_ALT
 	ldx #8
 	jsr itout
+#endif
 #endif
 	pla
 	tay
@@ -842,6 +920,33 @@ noend2
 
 	pla
 	jsr init_forkto		; extra jmp-point in lib6502 implementation
+
+#ifdef INIT_ALT
+	; It could not be started: its devices let go of its streams now.
+	; On their own they would with a tick or two - and the alternative
+	; wants them at once.
+	.(
+	bcc started
+	ldy #P_DEV+2
+	lda (pz),y
+	bmi noin
+	tax
+	lda #DC_RX_OFF
+	jsr DEVCMD
+noin	ldy #P_DEV+3
+	lda (pz),y
+#ifdef INIT_MERGE
+#ifdef INIT_VERBOSE
+	cmp #INIT_OUTDEV	; that stream is ours
+	beq noout
+#endif
+#endif
+	tax
+	lda #DC_TX_OFF
+	jsr DEVCMD
+noout	sec
+started	.)
+#endif
 
 #ifdef INIT_VERBOSE
 	php

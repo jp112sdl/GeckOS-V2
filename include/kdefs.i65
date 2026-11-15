@@ -67,7 +67,9 @@
 
 #define	  PK_AUTOEXEC		$80
 #define	  PK_RESTART		$40
- 
+#define	  PK_ALT		$20	/* only if the entry before it could
+					   not be started (init, INIT_ALT) */
+
 /**************************************************************************/
 /*        Hardware-Errors          */
 
