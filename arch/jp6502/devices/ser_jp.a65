@@ -51,6 +51,12 @@
  * and Ctrl-Z SIG_SUSPEND to the foreground process. DEL, which is what
  * terminal programs send for the backspace key, is turned into BS, which
  * is what lsh and friends expect.
+ *
+ * The line can go to the floppy drive instead of the host. Then
+ * fsflop.a65 has it: it sets ser_dbusy for good, so that nothing here
+ * takes a byte out of the ring, and reads the ring and writes the ACIA
+ * itself. ser_tmo is its clock - a byte that every tick counts down to
+ * zero.
  */
 
 #include "jp6502def.i65"
@@ -85,7 +91,8 @@ instr	.byt 0		/* stream the device reads from and transmits */
 outstr	.byt 0		/* stream the device writes received data to */
 brkkey	.byt 0
 rxch	.byt 0
-dbusy	.byt 0
+&&ser_dbusy .byt 0	/* drain is running - or must not, see above */
+&&ser_tmo .byt 0
 &&ser_rxw .byt 0	/* the ring, written by FASTIRQ */
 &&ser_rxr .byt 0
 &&ser_rxbuf .dsb SER_RXBUFLEN
@@ -122,9 +129,9 @@ done	lda #E_OK
 	   byte is a kernel call, so this runs with interrupts on, for
 	   FASTIRQ - and must not run twice at the same time. */
 drain	.(
-	lda dbusy
+	lda ser_dbusy
 	bne ret
-	inc dbusy
+	inc ser_dbusy
 	cli
 l	ldx ser_rxr
 	cpx ser_rxw
@@ -139,7 +146,7 @@ l	ldx ser_rxr
 	sta ser_rxr
 	jmp l
 e	sei
-	dec dbusy
+	dec ser_dbusy
 ret	rts
 	.)
 
@@ -221,7 +228,10 @@ full	sec
  * system tick: empty the ring, start transmitting when there is data
  */
 timer	.(
-	jsr drain
+	lda ser_tmo
+	beq t0
+	dec ser_tmo
+t0	jsr drain
 	lda status
 	and #DC_SW_TX
 	beq end

@@ -58,6 +58,19 @@
 #endif
 
 /*
+ * The floppy drive, c: - a Raspberry Pi Pico on the ACIA in place of the
+ * host (fsflop.a65). With a disk in it that has lsh, the shell on the
+ * console comes from there, and from the SD card otherwise. The line can
+ * be the drive's or the host's, by a switch: when the drive does not
+ * answer at start, the shell on the serial line is started as before.
+ * "make FLOPPY=-DNO_FLOPPY" leaves the drive out.
+ */
+#ifndef NO_FLOPPY
+#define	FLOPDRV		"c"
+#define	INIT_ALT
+#endif
+
+/*
  * Where init starts a shell: the VDP console and the serial line. Each
  * one takes about 6k of the 23k of RAM that programs get; with only one
  * of them there is room for bigger programs.
@@ -146,13 +159,30 @@ ROMSTART=*
 #echo after FSFAT32
 #print *
 
-/************* boot lsh from BOOTDRV			*/
+/************* fsflop - the floppy drive			*/
+
+#ifndef NO_FLOPPY
+#define	FLOP_CLOCK		/* the DS3231 */
+#include  "fsflop.a65"
+
+#echo after FSFLOP
+#print *
+#endif
+
+/************* boot lsh from the floppy disk or BOOTDRV	*/
+
+#ifndef NO_FLOPPY
+#define	SHELL_ALT	PK_ALT
+#else
+#define	SHELL_ALT	0
+#endif
 
 #ifndef NO_SERIAL_SHELL
-	/* lsh on the serial line */
+	/* lsh on the serial line - right behind the floppy drive, in
+	   place of which it is started: without a drive on the line */
 	.(
 	.word end_auto
-	.byt PK_LIB+PK_AUTOEXEC+PK_RESTART	; is lib6502 program
+	.byt PK_LIB+PK_AUTOEXEC+PK_RESTART+SHELL_ALT	; is lib6502 program
 	.word 0		; P_ADDR ignored
 	.byt 16		; P_RAM
 	.byt 128	; P_SHARED
@@ -166,9 +196,24 @@ end_auto
 #ifndef NO_VIDEO_SHELL
 	/* and one on the first console - last, so that its prompt comes
 	   after the boot messages */
+#ifndef NO_FLOPPY
+	/* from the disk in the floppy drive */
 	.(
 	.word end_auto
 	.byt PK_LIB+PK_AUTOEXEC+PK_RESTART	; is lib6502 program
+	.word 0		; P_ADDR ignored
+	.byt 16		; P_RAM
+	.byt 128	; P_SHARED
+	.byt 0		; P_PRIORITY
+	.byt 1,1	; P_DEV: video1
+	.byt FLOPDRV,":lsh",0,"-d",0,FLOPDRV,":",0,0
+end_auto
+	.)
+#endif
+	/* from the card - with a floppy drive only without such a disk */
+	.(
+	.word end_auto
+	.byt PK_LIB+PK_AUTOEXEC+PK_RESTART+SHELL_ALT	; is lib6502 program
 	.word 0		; P_ADDR ignored
 	.byt 16		; P_RAM
 	.byt 128	; P_SHARED

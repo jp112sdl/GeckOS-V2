@@ -1,0 +1,398 @@
+/****************************************************************************
+
+    OS/A65 Version 2.2
+    Multitasking Operating System for 6502 Computers
+
+    Copyright (C) 1989-2024 Andre Fachat
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+
+****************************************************************************/
+
+/*
+ * fsflop - filesystem server for the floppy drive of the JP6502, one drive.
+ *
+ * The drive has a controller of its own, a Raspberry Pi Pico on the ACIA
+ * (Schematics/FLOPPY_PICO.md in the JP6502 repository), and that one knows
+ * FAT. So this server does no more than hand the requests on, and move the
+ * bytes of the open files between the line and their streams. A request
+ * to the drive is
+ *
+ *	$01, command, file, n, n bytes
+ *
+ * and the drive answers it with
+ *
+ *	error, n, n bytes
+ *
+ * after a $05 for every half second it needs. The commands are those of
+ * the filesystem interface, FS_OPEN_RD and so on, with the name as it
+ * comes in the PCBUF - two names for FS_RENAME. "file" is the number the
+ * drive is to use should the command open one; it then answers with one
+ * byte, 1 for a file to read from, a directory too, and 2 for one to write
+ * to. Three more commands are for the files:
+ *
+ *	FLOP_READ	the next FLOP_RDLEN bytes, E_EOF with the last ones
+ *	FLOP_WRITE	n bytes to write
+ *	FS_CLOSE	a file written is complete, or one is not read on
+ *
+ * After E_EOF or an error the drive has closed the file itself. And
+ * FLOP_HELLO, at start, finds out whether there is a drive: with n = 4 it
+ * brings the time and the date of the clock, FAT encoded, for the files
+ * the drive writes. Without an answer the line stays with the serial
+ * device, and this ends. With INIT_ALT init then starts the entry behind
+ * this one, if that is flagged PK_ALT - the shell on the serial line.
+ *
+ * The line is taken from the serial device as devices/ser_jp.a65 tells.
+ * Nothing but an answer comes from the drive, and that only when asked
+ * for, so a read is kept small enough for the receive ring, and no byte
+ * is lost however long this task has to wait for the processor.
+ */
+
+#ifndef FLOP_MAXF
+#define	FLOP_MAXF	4
+#endif
+
+#define	FLOP_HELLO	0
+#define	FLOP_READ	64		/* = FS_LASTCODE */
+#define	FLOP_WRITE	65
+
+#define	FLOP_RDLEN	56		/* with error and n it fits the ring */
+#define	FLOP_BUFLEN	128		/* names of a request, or bytes to write */
+
+/* ticks without a byte until the drive counts as gone; it sends a $05
+   every half second while it works. One second for the answer at start,
+   which keeps every boot without a drive waiting. */
+#define	FLOP_TMO	250
+#define	FLOP_TMO0	100
+
+	.(
+#ifdef ROM
+	.word ende
+	.byt PK_FS+$80		; file type = filesystem + auto-exec bit
+	.word PRG
+	.byt 16			; RAM size in 256-byte blocks
+	.byt $80		; shared mem size
+	.byt 0			; priority
+	.word 0			; stdin, stdout/stderr device number
+	.asc "fsflop",0,0
+#endif
+
+	.bss
+owntask	.byt 0
+client	.byt 0
+cmd	.byt 0
+slot	.byt 0			; the file of a request
+len	.byt 0			; bytes in buf that go with it
+cnt	.byt 0			; bytes that follow the answer
+str	.byt 0
+tmo	.byt 0
+nopen	.byt 0
+fst	.dsb FLOP_MAXF		; 0 free, 1 read from, 2 written to
+fstr	.dsb FLOP_MAXF		; its stream
+buf	.dsb FLOP_BUFLEN
+	.text
+
+PRG	.(
+	stx owntask
+	inc ser_dbusy		; the ring is read here from now on
+	lda #FLOP_TMO0
+	sta tmo
+#ifdef FLOP_CLOCK
+	jsr clk_get
+#endif
+	ldy #0
+#ifdef FLOP_CLOCK
+	bcs h1
+h0	lda clk_now,y
+	sta buf,y
+	iny
+	cpy #4
+	bcc h0
+h1
+#endif
+	sty len
+	lda #FLOP_HELLO
+	jsr req
+	bcc there
+	dec ser_dbusy		; no drive: the line is the serial device's
+#ifdef INIT_ALT
+	lda #$c0		; not started, and no error either
+	sta init_failed
+#endif
+	ldx #SEM_SENDBUF
+	jsr VSEM
+	jmp TERM
+
+there	lda #FLOP_TMO
+	sta tmo
+	; we inherit the PCBUF from the FORK
+	lda #1			; one drive
+	sta PCBUF+FM_REG_DRVS
+	lda owntask
+	sta PCBUF+FM_REG_ENV
+	lda #FM_REG
+	ldx #SEND_FM
+	ldy #2
+	jsr SEND
+	ldx #SEM_SENDBUF
+	jsr VSEM
+
+loop	lda nopen
+	bne poll
+	sec			; nothing open - wait for a request
+	.byt $24
+poll	clc
+	jsr RECEIVE
+	bcs nomsg
+	jsr rxmess
+nomsg	jsr serve
+	lda nopen
+	beq loop
+	jsr YIELD
+	bra loop
+	.)
+
+/**************************************************************************
+ * a request: ac = command, xr = sender, yr = length of what is in PCBUF
+ */
+
+rxmess	.(
+	stx client
+	sta cmd
+	tya
+	sec
+	sbc #FS_CMD_NAME	; == FS_OPEN_NAME
+	sta len
+	cmp #FLOP_BUFLEN+1
+	lda #E_FNAMLEN
+	bcs reply
+	ldy len
+	beq x0
+c	lda PCBUF+FS_CMD_NAME-1,y
+	sta buf-1,y
+	dey
+	bne c
+x0	ldx #FLOP_MAXF-1	; a file, should this open one
+x1	lda fst,x
+	beq x2
+	dex
+	bpl x1
+	lda #E_NOMEM
+	bne reply
+x2	stx slot
+	lda PCBUF+FS_OPEN_STR
+	sta fstr,x
+	lda cmd
+	jsr req
+	bcs reply
+	lda cnt
+	beq reply		; no file comes of it
+	jsr getb
+	ldx slot
+	sta fst,x
+	inc nopen
+	lda #E_OK
+reply	sta PCBUF+FS_X_ERR
+	ldx owntask
+	stx PCBUF+FS_X_ENV
+	ldx slot
+	stx PCBUF+FS_X_FIL
+	ldy #FS_X_SLEN
+	ldx client
+	jmp SEND
+	.)
+
+/**************************************************************************
+ * the open files: a step for each
+ */
+
+serve	.(
+	stz nopen
+	ldx #FLOP_MAXF-1
+l	stx slot
+	lda fst,x
+	beq next
+	inc nopen
+	ldy fstr,x
+	sty str
+	lsr
+	jsr step
+next	ldx slot
+	dex
+	bpl l
+	rts
+	.)
+
+	/* c=1: a file to read from, c=0: one to write to */
+step	.(
+	bcs read
+
+	; from the stream to the drive
+	ldy #0
+	ldx str
+w1	jsr GETC
+	bcs w2
+	sta buf,y
+	iny
+	cpy #FLOP_BUFLEN
+	bcc w1
+	lda #E_OK
+w2	pha			; E_EOF: the writer is done
+	sty len
+	tya
+	beq w3
+	lda #FLOP_WRITE
+	jsr req
+	bcc w3
+	pla
+	bra werr
+w3	pla
+	cmp #E_EOF
+	bne ret
+	jsr close
+	bcc wend
+werr	lda #SC_SSTAT
+	ldy #SCE_RERRM
+	jsr sc
+wend	lda #SC_NUL
+	bra free
+
+	; from the drive to the stream - an empty one, which takes all
+	; that a request brings
+read	lda #SC_STAT
+	jsr sc
+	cmp #E_NUL
+	beq gone		; nobody reads any more
+	cmp #E_SEMPTY
+	bne ret
+	lda #FLOP_READ
+	jsr req0
+	pha
+r1	lda cnt
+	beq r2
+	dec cnt
+	jsr getb
+	ldx str
+	jsr PUTC
+	bra r1
+r2	pla
+	beq ret			; there is more
+	cmp #E_EOF
+	beq eof
+	lda #SC_SSTAT
+	ldy #SCE_WERRM
+	jsr sc
+	bra eof
+gone	jsr close
+eof	lda #SC_EOF
+free	jsr sc
+	ldx slot
+	stz fst,x
+ret	rts
+
+sc	ldx str
+	jmp STRCMD
+	.)
+
+/**************************************************************************
+ * the line to the drive
+ */
+
+close	lda #FS_CLOSE
+	/* a request with nothing to go with it */
+req0	stz len
+	/* ac = command for the file slot, with len bytes of buf. Back comes
+	   the error in ac, c=1 for all but E_OK, and cnt bytes are to follow */
+req	.(
+	pha
+	lda ser_rxw		; nothing left over is taken for the answer
+	sta ser_rxr
+	lda #1
+	jsr putb
+	pla
+	jsr putb
+	lda slot
+	jsr putb
+	lda len
+	jsr putb
+	ldy #0
+r1	cpy len
+	beq r2
+	lda buf,y
+	jsr putb
+	iny
+	bne r1
+r2	jsr getb
+	bcs none
+	cmp #5			; still working
+	beq r2
+	pha
+	jsr getb
+	sta cnt
+	pla
+	cmp #1
+	rts
+none	stz cnt
+	lda #E_NODEV
+	rts
+	.)
+
+	/* ac to the drive; keeps yr. A byte takes half a millisecond - and
+	   for ever while /CTS is high, which is the host without a terminal
+	   program: it is dropped then. The time is looked at before the
+	   ACIA, not after: other tasks may run for longer than it lasts in
+	   between, and the ACIA is ready long since when this one is back. */
+putb	.(
+	tax
+	lda #3
+	sta ser_tmo
+p1	lda ser_tmo
+	cmp #1			; c=0: this look is the last
+	lda ACIABASE+ACIA_SR
+	and #%00010000		; transmit register empty?
+	bne p2
+	bcs p1
+	rts
+p2	stx ACIABASE+ACIA_DR
+	rts
+	.)
+
+	/* a byte from the drive in ac, c=1 if none comes. Here too the time
+	   is looked at before the ring. */
+getb	.(
+	lda tmo
+	sta ser_tmo
+g1	ldy ser_tmo
+	ldx ser_rxr
+	cpx ser_rxw
+	bne g2
+	tya
+	beq g3
+	jsr YIELD
+	bra g1
+g3	sec
+	rts
+g2	lda ser_rxbuf,x
+	pha
+	inx
+	txa
+	and #SER_RXBUFLEN-1
+	sta ser_rxr
+	pla
+	clc
+	rts
+	.)
+
+ende	.)

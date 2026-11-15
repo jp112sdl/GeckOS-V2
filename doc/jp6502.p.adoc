@@ -8,12 +8,14 @@ jp6502 - describes the GeckOS port to the JP6502 board
 The JP6502 is a 65C02 computer built on Dawid Buchwald's DB6502: 32k RAM,
 24k of ROM, three 6522 VIAs, a 6551 ACIA to a USB serial chip, a TMS9918
 video display processor, a PS/2 keyboard behind a small controller, a
-20x4 LCD and an SD card slot, and optionally a DS3231 real time clock.
-It has a single environment and no memory management unit.
+20x4 LCD and an SD card slot, and optionally a DS3231 real time clock and
+a floppy drive on the ACIA. It has a single environment and no memory
+management unit.
 
 GeckOS runs from the ROM: kernel, lib6502, the device drivers, init and
 the filesystems are in the flash. The shell and all other programs are
-loaded from a FAT32 formatted SD card.
+loaded from a floppy disk, when there is one with them in the drive, or
+from a FAT32 formatted SD card.
 
 ----
 	CPU	W65C02, 4 MHz (1, 2 and 8 MHz can be built)
@@ -46,7 +48,9 @@ FlashPROMv2/tools/flashtool.py write GeckOS-V2/arch/jp6502/boot/geckos.bin
 Copy the files from *boot/sdcard* into the root directory of an SD card
 with a FAT32 filesystem and put it into the slot. After a reset the LCD
 shows "GeckOS/A65 2.2", init reports on the screen what it starts, and
-there is a shell prompt ("#") on the screen and on the serial line.
+there is a shell prompt ("#") on the screen and on the serial line - on
+the serial line only when no floppy drive is there, see THE FLOPPY
+DRIVE.
 
 == BUILDING
 The 6502 cross assembler 'xa' (xa65) in version 2.4.1 or later is needed,
@@ -73,6 +77,11 @@ SHELLS::
 	*-DNO_VIDEO_SHELL* leaves one of them out, which leaves about 6k
 	more RAM for programs.
 
+FLOPPY::
+	*make FLOPPY=-DNO_FLOPPY* leaves the floppy drive out: no c:, and
+	the shells start from the card as before. That gives about 650
+	bytes more of the ROM.
+
 FG, BG::
 	the colours of the text screen, TMS9918 colour numbers:
 	*make FG=1 BG=15* is black on white. The default is 15 on 4,
@@ -82,15 +91,20 @@ FG, BG::
 	13 magenta, 14 grey, 15 white; 0 (transparent) shows black.
 
 In *rom.a65*, BOOTDRV and ROOTPATH give where the shell is loaded from
-and where it starts ("b:").
+and where it starts ("b:"), and FLOPDRV the drive of the floppy ("c").
 
 == BOOTING
 The kernel starts from the reset vector. It clears the RAM - nothing else
 does on this board, and the .data segment of the ROM code is not loaded
 from anywhere - quiets all interrupt sources and the SN76489, and starts
 timer 1 of VIA2 as the system timer. Then the devices are registered,
-and init starts fsdev, fsfat32, and the shells. With a clock, init shows
-its time under its first line.
+and init starts fsdev, fsfat32, fsflop and the shells. With a clock, init
+shows its time under its first line.
+
+The shells are started in this order: the one on the serial line, from
+the card - only when no floppy drive answered fsflop -, the one on the
+console from the floppy disk, and the one on the console from the card,
+when that from the disk could not be started.
 
 The SN76489 is silenced first thing - it comes up playing whatever its
 registers hold - and gives a short beep: the board is starting.
@@ -120,7 +134,8 @@ no waiting then.
 When everything is started, init sends a bell to the console: one short
 beep. When something could not be started - most likely the shell,
 because there is no card in the slot - there are three, and the reason
-is on the screen.
+is on the screen. A shell that is started from the card in place of the
+one from the floppy disk counts as started.
 
 When the kernel itself cannot start, there are three short low beeps,
 then the LED on VIA2 blinks the error number (see *startup(7)*), and the
@@ -161,6 +176,10 @@ arrives complete as long as the program reading it keeps up (the ring
 takes 64 bytes). At 1 and 2 MHz the kernel is too slow for 19200 baud;
 fast typing still works, pasting loses characters.
 
+When a floppy drive answers at boot, the line is the drive's: fsflop
+reads and writes the ACIA itself, ser1 leaves it alone, and there is no
+shell on it.
+
 === LCD
 *lcd* is an output only device. It wraps and scrolls, and knows CR, LF,
 BS and FF (clear):
@@ -171,7 +190,8 @@ echo hallo > a:lcd
 
 === DRIVES
 *a:* is fsdev, the devices as files (a:ser1, a:video1, a:video2, a:lcd,
-a:nuldev). *b:* is the SD card, see *fsfat32(8)*.
+a:nuldev). *b:* is the SD card, see *fsfat32(8)*. *c:* is the floppy
+drive, when there is one.
 
 The shell loads programs from its current directory, so with the
 programs in the root directory of the card, commands have to be given
@@ -189,6 +209,39 @@ macOS adds "._" files for its metadata to FAT cards. They are hidden,
 and can be removed with *dot_clean* on the Mac.
 
 The card can be changed while no file is open on it.
+
+=== THE FLOPPY DRIVE
+A PC floppy drive, 3.5" for 1.44 MB and 720 KB disks, can hang on the
+ACIA, with a Raspberry Pi Pico as its controller that knows FAT12
+(Schematics/FLOPPY_PICO.md and Arduino/floppy_pico in the JP6502
+repository); the board's MS-BASIC has it as device 8. In GeckOS it is
+*c:*, served by fsflop (*arch/jp6502/fsflop.a65*). That hands the
+requests on to the Pico and moves the bytes of the open files, up to
+four, between the line and their streams.
+
+At boot fsflop asks whether there is a drive. When none answers within a
+second - no Pico, or the switch on the board set to the USB serial chip
+- the line stays with ser1, and the system starts as without the drive.
+So the Pico has to run before the board is reset.
+
+The shell of the console is loaded from c: then, and from the card when
+that cannot be done: no disk in the drive, or no lsh on it. That is an
+entry of init flagged *PK_ALT*, which is started only when the one before
+it could not be (*INIT_ALT* in *sysapps/init/init.a65*). The shell on the
+serial line has the flag too, behind fsflop.
+
+To make a disk to boot from, start from the card, put the disk in, and
+
+----
+format c:boot		# blank 1.44 MB, named BOOT, about two minutes
+cp b:* c:		# the programs of the card, a little over a minute
+----
+
+format makes 1.44 MB disks only; a 720 KB disk is formatted on the
+Pico's USB line. The line runs at 19200 baud: reading takes about 1.35
+kB/s - the shell loads in five and a half seconds - and writing about
+0.8 kB/s. Files written get the time of the clock, as on the card. A
+disk can be changed while no file is open on it.
 
 === THE CLOCK
 A DS3231 module (the common ZS-042 and the like) goes on VIA1: SCL on
@@ -229,7 +282,7 @@ diode), or the cell may leak.
 	$7800		screen buffers of the two consoles, 1k each
 	$8000		I/O
 	$a000		ROM: init ROM chain (devices, init, fsdev, fsfat32,
-			shell entries), lib6502, kernel
+			fsflop, shell entries), lib6502, kernel
 	$fffa		vectors
 ----
 
@@ -274,12 +327,15 @@ The clock starts at the host's time, or at *-k "2026-09-26 14:30"*;
 its time). *-N* has the keyboard controller report no keyboard, *-n*
 leaves the controller out. *-A CMD* puts a program at the other end of
 the ACIA - the floppy drive of the board's MS-BASIC,
-`Software/tools/drivesim.py --stdio`, for one; it runs in real time then.
+`Software/tools/drivesim.py --stdio`, for one, or the firmware of the
+Pico built for the host, `Arduino/floppy_pico/host/picohost`, which is
+c: too; it runs in real time then.
 *emu/fat32img.py* makes FAT32 card images and lists, reads and checks
 them.
 
 == SEE ALSO
 link:../sysapps/fs/fsfat32.8.adoc[fsfat32(8)],
+link:../apps/file/cp.1.adoc[cp(1)],
 link:startup.7.adoc[startup(7)],
 link:devices.7.adoc[devices(7)],
 link:porting.7.adoc[porting(7)]

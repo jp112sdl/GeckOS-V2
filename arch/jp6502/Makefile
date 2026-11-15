@@ -5,6 +5,7 @@
 #   make CLOCK=2	for another CPU clock (1, 2, 4 or 8 MHz; default 4)
 #   make SHELLS=-DNO_SERIAL_SHELL	only the shell on the VDP console
 #   make SHELLS=-DNO_VIDEO_SHELL	only the shell on the serial line
+#   make FLOPPY=-DNO_FLOPPY	without the floppy drive, c:
 #   make FG=1 BG=15	colours of the text screen (TMS9918 numbers,
 #			jp6502def.i65; default 15 on 4, white on dark blue)
 #   make sdcard		boot/sdcard/: the programs to copy onto the SD card
@@ -12,11 +13,14 @@
 #   make run		the ROM in the emulator, serial line on this terminal
 #   make emu		just build the emulator
 #
-# The ROM holds the kernel, lib6502, the devices, init, fsdev and the SD
-# card filesystem. lsh and the other programs are loaded from the card.
+# The ROM holds the kernel, lib6502, the devices, init, fsdev, the SD card
+# filesystem and the server of the floppy drive. lsh and the other programs
+# are loaded from a disk in that drive, or from the card: "cp b:* c:" makes
+# such a disk.
 
 CLOCK=4
 SHELLS=
+FLOPPY=
 FG=15
 BG=4
 
@@ -36,7 +40,8 @@ DATASTART=768
 # what goes onto the card
 APPS=../../apps/lsh/lsh ../../apps/lmon/lmon \
 	../../apps/file/ls ../../apps/file/mkdir ../../apps/file/rm \
-	../../apps/file/rmdir ../../apps/file/mv \
+	../../apps/file/rmdir ../../apps/file/mv ../../apps/file/cp \
+	../../apps/file/format \
 	../../apps/filter/cat ../../apps/filter/more ../../apps/filter/hexdump \
 	../../apps/filter/wc \
 	../../sysapps/ps ../../sysapps/kill ../../sysapps/lsmem \
@@ -47,13 +52,13 @@ JPAPPS=apps/date apps/i2cscan
 
 all: $(TRG)
 
-# assembled every time - it takes a second, and CLOCK and SHELLS
+# assembled every time - it takes a second, and CLOCK, SHELLS and FLOPPY
 # change it without changing a file
 .PHONY: all $(TRG) sdcard sdimg run emu clean
 
 $(TRG):
 	$(XA) -R -I../../include -I. -I../.. -DCLOCK_MHZ=$(CLOCK) $(SHELLS) \
-		-DVDP_FG=$(FG) -DVDP_BG=$(BG) \
+		$(FLOPPY) -DVDP_FG=$(FG) -DVDP_BG=$(BG) \
 		-bt $(ROMSTART) -bd $(DATASTART) -bz 8 -bb 16384 \
 		rom.a65 -o rom.o65 -l rom.lab
 	$(FILE) rom.o65
