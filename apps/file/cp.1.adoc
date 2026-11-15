@@ -1,0 +1,45 @@
+
+= CP(1)
+:doctype: manpage
+
+== NAME
+cp - copy files
+
+== SYNOPSIS
+*cp* FILE NEW +
+*cp* FILE... WHERE
+
+== DESCRIPTION
+Copy FILE to a file named NEW. If NEW ends in ":" or "/", it is a drive
+or a directory, and the copy gets the name of FILE there.
+
+With more than one FILE, or with "*" or "?" in a FILE, which then stands
+for all the files that match, every one is copied under its name to
+WHERE, a drive or a directory. Directories are not copied.
+
+The name of each copy is shown as it is written. A file that is there
+already is replaced.
+
+A copy that cannot be made is reported on stderr, with the name of the
+file that the error is about, and cp goes on with the next. It returns
+the error of the last copy that failed, 0 when all went well.
+
+== EXAMPLES
+*cp b:lsh c:*::
+	the shell from the card to the floppy disk
+*cp b:* c:*::
+	every file of the card's root directory
+
+== AUTHOR
+Written for the JP6502 port.
+
+== REPORTING BUGS
+Please report bugs at https://github.com/fachat/GeckOS-V2/issues
+
+== COPYRIGHT
+License GPL2 or later.
+This is free software: you are free to change and redistribute it. There is no WARRANTY, to the extent permitted by law.
+
+== SEE ALSO
+link:mv.1.adoc[mv(1)],
+link:rm.1.adoc[rm(1)]

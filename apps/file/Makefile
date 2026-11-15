@@ -1,5 +1,5 @@
 
-files= mkdir rmdir rm chkdsk format ls mv 
+files= mkdir rmdir rm chkdsk format ls mv cp 
 
 all: ${files}
 

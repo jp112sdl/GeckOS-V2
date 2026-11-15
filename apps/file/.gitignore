@@ -5,3 +5,4 @@ mkdir
 rmdir
 mv
 rm
+cp

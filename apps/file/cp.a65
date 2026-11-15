@@ -1,0 +1,362 @@
+/****************************************************************************
+
+    OS/A65 Version 2.2
+    Multitasking Operating System for 6502 Computers
+
+    Copyright (C) 1989-2024 Andre Fachat
+
+    This program is free software; you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation; either version 2 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program; if not, write to the Free Software
+    Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+
+****************************************************************************/
+
+/*
+ * cp - copy files
+ *
+ *	cp FILE NEW		a copy named NEW - or, if NEW ends in ":" or
+ *				"/", one of the same name there
+ *	cp FILE... WHERE	several files, and those a name with * or ?
+ *				in it stands for, under their names to WHERE,
+ *				a drive or a directory
+ *
+ * It says the name of each copy it writes, and what went wrong with one
+ * that it could not, on stderr and with the name of the file it was about.
+ * What it returns is the error of the last copy that went wrong.
+ */
+
+#include "lib6502.i65"
+
+#define	BUFLEN	1024
+
+main	.(
+	.zero
+argp	.word 0			; the command line, then a source in it
+dp	.word 0			; the target in it
+np	.word 0			; the name a copy gets
+	.bss
+left	.byt 0			; sources still to do
+where	.byt 0			; several sources - the target is where they go
+plen	.byt 0			; how much of a source is in front of its name
+dirno	.byt 0
+inno	.byt 0
+outno	.byt 0
+result	.byt 0
+ep	.word 0			; the file an error is about
+frdat	.word 0,0
+src	.dsb 256		; the file to read ...
+dst	.dsb 256		; ... and the one to write
+entry	.dsb FD_NAME+MAX_FILENAME
+buf	.dsb BUFLEN
+	.text
+
+	sta argp
+	sty argp+1
+
+	; count the words, and find the last one, the target
+	ldy #0
+	ldx #0
+w0	lda (argp),y
+	beq wend
+	inx
+	tya
+	clc
+	adc argp
+	sta dp
+	lda argp+1
+	adc #0
+	sta dp+1
+w1	lda (argp),y
+	beq w2
+	iny
+	bne w1
+w2	iny
+	bne w0
+wend	cpx #3
+	bcs go
+	lda #<usagetxt
+	ldy #>usagetxt
+	jmp strout
+
+go	dex
+	dex
+	stx left
+	dex			; more than one source?
+	stx where
+	lda #0
+	sta result
+
+	; on to the next word
+next	ldy #0
+n0	lda (argp),y
+	beq n1
+	iny
+	bne n0
+n1	iny
+	tya
+	clc
+	adc argp
+	sta argp
+	bcc n2
+	inc argp+1
+n2	jsr source
+	dec left
+	bne next
+	lda result
+	rts
+
+usagetxt
+	.asc 13,10,"Usage:",13,10," cp file new",13,10
+	.asc " cp file1 [file2 ...] where",13,10,0
+
+	/* yr = where in (argp) the name starts: behind the last ":"
+	   or "/" */
+base	.(
+	ldy #0
+	ldx #0
+b0	lda (argp),y
+	beq b2
+	iny
+	cmp #":"
+	beq b1
+	cmp #"/"
+	bne b0
+b1	tya
+	tax
+	bne b0
+b2	txa
+	tay
+	rts
+	.)
+
+	/* the source at (argp): a file, or a pattern for files */
+source	.(
+	jsr base
+	sty plen
+	ldy #0
+s0	lda (argp),y
+	sta src,y
+	beq plain
+	cmp #"*"
+	beq pattern
+	cmp #"?"
+	beq pattern
+	iny
+	bne s0
+
+plain	lda argp		; its name is what it is called there too
+	clc
+	adc plen
+	sta np
+	lda argp+1
+	adc #0
+	sta np+1
+	jmp copy
+
+pattern	lda argp
+	ldy argp+1
+	jsr fopendir
+	bcc p0
+	ldx argp		; src has but a part of it
+	ldy argp+1
+	jmp error
+p0	stx dirno
+	inc where		; whatever it stands for goes under its name
+	lda #<entry+FD_NAME
+	sta np
+	lda #>entry+FD_NAME
+	sta np+1
+p1	ldx dirno
+	lda #<entry
+	ldy #>entry
+	jsr freaddir
+	bcs p4
+	lda entry+FD_PERM+1	; files only
+	and #>S_IFMT
+	cmp #>S_IFREG
+	bne p1
+	ldx plen		; what is in front of the name stays in src
+	ldy #0
+p2	lda entry+FD_NAME,y
+	sta src,x
+	beq p3
+	inx
+	iny
+	bne p2
+p3	jsr copy
+	jmp p1
+p4	ldx dirno
+	jmp fclose
+	.)
+
+	/* src to the target, under the name at (np) if that is a place */
+copy	.(
+	ldy #0
+t0	lda (dp),y
+	sta dst,y
+	beq t1
+	iny
+	bne t0
+t1	lda dst-1,y		; a drive or a directory by its looks?
+	cmp #":"
+	beq t2
+	cmp #"/"
+	beq t2
+	lda where
+	beq t4			; no, it is the new name
+	lda #"/"
+	sta dst,y
+	iny
+t2	tya
+	tax
+	ldy #0
+t3	lda (np),y
+	sta dst,x
+	beq t4
+	inx
+	iny
+	bne t3
+t4
+	lda #<src
+	ldy #>src
+	ldx #OPEN_RD
+	jsr fopen
+	bcc r0
+	jmp srcerr
+r0	stx inno
+	lda #<dst
+	ldy #>dst
+	ldx #OPEN_WR
+	jsr fopen
+	bcc c0
+	pha
+	ldx inno
+	jsr fclose
+	pla
+	jmp dsterr
+
+c0	stx outno
+	lda #<dst		; both are there - the copy is under way
+	ldy #>dst
+	jsr strout
+	jsr crlfout
+
+c1	lda #<buf
+	sta frdat
+	lda #>buf
+	sta frdat+1
+	lda #<BUFLEN
+	sta frdat+2
+	lda #>BUFLEN
+	sta frdat+3
+	lda #<frdat
+	ldy #>frdat
+	ldx inno
+	sec
+	jsr fread
+	php
+	pha
+	lda #<BUFLEN		; what it brought is all but what is left
+	sec
+	sbc frdat+2
+	sta frdat+2
+	lda #>BUFLEN
+	sbc frdat+3
+	sta frdat+3
+	ora frdat+2
+	beq c3
+	lda #<buf
+	sta frdat
+	lda #>buf
+	sta frdat+1
+c2	lda #<frdat
+	ldy #>frdat
+	ldx outno
+	sec
+	jsr fwrite
+	bcs c4
+	lda frdat+2
+	ora frdat+3
+	bne c2
+c3	pla
+	plp
+	bcc c1
+	cmp #E_EOF		; the end of the file is no error
+	bne c5
+	lda #E_OK
+c5	ldx #<src		; it was the reading
+	ldy #>src
+	jmp c6
+c4	tay			; could not write - never mind the reading
+	pla
+	pla
+	tya
+	ldx #<dst
+	ldy #>dst
+c6	stx ep
+	sty ep+1
+	pha
+	ldx outno
+	jsr fclose
+	ldx inno
+	jsr fclose
+	pla
+	beq c7
+	ldx ep
+	ldy ep+1
+	jmp error
+c7	rts
+	.)
+
+	/* ac = what went wrong, with src or dst, or with the file whose name
+	   is at xr/yr */
+srcerr	ldx #<src
+	ldy #>src
+	jmp error
+dsterr	ldx #<dst
+	ldy #>dst
+error	.(
+	sta result
+	lda #STDERR
+	sta outch
+	txa
+	jsr strout
+	lda #":"
+	jsr chrout
+	lda #" "
+	jsr chrout
+	lda result
+	jsr strerror
+	jsr strout
+	jsr crlfout
+	lda #STDOUT
+	sta outch
+	rts
+	.)
+
+	/* the one of common.a65, on outch */
+chrout	.(
+	stx tx
+	ldx outch
+	sec
+	jsr fputc
+	ldx tx
+	rts
+	.data
+tx	.byt 0
+&outch	.byt STDOUT
+	.text
+	.)
+
+#include "../common.a65"
+	.)
