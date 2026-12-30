@@ -30,10 +30,14 @@
 main	.(
 	.zero
 argp	.word 0
+	.bss
+result	.byt 0
 	.text
 
 	sta argp
 	sty argp+1
+	lda #0
+	sta result
 
 	ldy #0
 l0	lda (argp),y
@@ -47,7 +51,7 @@ first	iny
 	
 usage	lda #<usagetxt
 	ldy #>usagetxt
-	jmp etxtout
+	jmp strout
 
 ok	tya
 	clc
@@ -61,8 +65,22 @@ l1
 	ldx #FC_CHKDSK
 	jsr fcmd
 
-	/* TODO: print error code */
+	bcc done
 
+	; what went wrong, with the name it was about; the last one is returned
+	sta result
+	lda argp
+	ldy argp+1
+	jsr strout
+	lda #":"
+	jsr chrout
+	lda #" "
+	jsr chrout
+	lda result
+	jsr strerror
+	jsr strout
+	jsr crlfout
+done
 	ldy #0
 l2	lda (argp),y
 	beq next
@@ -73,28 +91,25 @@ next
 	lda (argp),y
 	bne ok
 
-	lda #0
+	lda result
 	rts
 
-etxtout	
-	.zero
-tp	.word 0
-	.text
-
-	sta tp
-	sty tp+1
+	/* the one of common.a65, on stderr: all there is to say is errors */
+chrout	.(
+	stx tx
 	ldx #STDERR
-	ldy #0
-t0	lda (tp),y
-	beq te
 	sec
 	jsr fputc
-	iny
-	bne t0
-te	rts
+	ldx tx
+	rts
+	.bss
+tx	.byt 0
+	.text
+	.)
 
 usagetxt
 	.byt 13,10,"Usage:",13,10," chkdsk dir1 [dir2 ...]",13,10,0
 
+#include "../common.a65"
 	.)
 

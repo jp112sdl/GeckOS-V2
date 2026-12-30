@@ -11,6 +11,9 @@ chkdsk - check a disk for errors
 == DESCRIPTION
 Check the given drive.
 
+What goes wrong is reported on stderr, with the drive that it was about.
+chkdsk returns the last such error, 0 when all went well.
+
 == AUTHOR
 Written by André Fachat.
 

@@ -11,6 +11,9 @@ format - format a disk
 == DESCRIPTION
 Format the given drive.
 
+What goes wrong is reported on stderr, with the drive that it was about.
+format returns the last such error, 0 when all went well.
+
 == AUTHOR
 Written by André Fachat.
 

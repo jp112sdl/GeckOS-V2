@@ -11,6 +11,9 @@ rmdir - remove empty directories
 == DESCRIPTION
 Create DIRECTORY(ies), if they do not already exist.
 
+What goes wrong is reported on stderr, with the name that it was about.
+rmdir returns the last such error, 0 when all went well.
+
 == AUTHOR
 Written by André Fachat.
 

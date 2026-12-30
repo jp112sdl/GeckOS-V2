@@ -11,6 +11,9 @@ rm - remove (rename) files
 == DESCRIPTION
 Remove given FILE(s).
 
+What goes wrong is reported on stderr, with the name that it was about.
+rm returns the last such error, 0 when all went well.
+
 == AUTHOR
 Written by André Fachat.
 

@@ -241,8 +241,9 @@ cp b:* c:		# the programs of the card, a little over a minute
 format makes 1.44 MB disks, and on a 5.25" drive 720 KB ones; a 720 KB
 disk for a 3.5" drive is formatted on the Pico's USB line. Sectors that do
 not read afterwards are marked bad in the FAT, and no file goes there; only
-track 0 has to be without fault. The line runs
-at 19200 baud: reading takes about 1.35 kB/s - the shell loads in five
+track 0 has to be without fault. If format cannot make the disk, it says why:
+MEDIA ERROR, or WRITE PROTECTED. The Pico finds out by itself which of the
+two drives is on its cable. The line runs at 19200 baud: reading takes about 1.35 kB/s - the shell loads in five
 and a half seconds - and writing about 0.8 kB/s. Files written get the
 time of the clock, as on the card. A disk can be changed while no file
 is open on it.
