@@ -211,9 +211,10 @@ and can be removed with *dot_clean* on the Mac.
 The card can be changed while no file is open on it.
 
 === THE FLOPPY DRIVE
-A PC floppy drive, 3.5" for 1.44 MB and 720 KB disks, can hang on the
-ACIA, with a Raspberry Pi Pico as its controller that knows FAT12
-(Schematics/FLOPPY_PICO.md and Arduino/floppy_pico in the JP6502
+A PC floppy drive, 3.5" for 1.44 MB and 720 KB disks - or a 5.25" one of
+80 tracks for 720 KB disks, with the Pico's firmware built for it - can
+hang on the ACIA, with a Raspberry Pi Pico as its controller that knows
+FAT12 (Schematics/FLOPPY_PICO.md and Arduino/floppy_pico in the JP6502
 repository); the board's MS-BASIC has it as device 8. In GeckOS it is
 *c:*, served by fsflop (*arch/jp6502/fsflop.a65*). That hands the
 requests on to the Pico and moves the bytes of the open files, up to
@@ -237,11 +238,14 @@ format c:boot		# blank 1.44 MB, named BOOT, about two minutes
 cp b:* c:		# the programs of the card, a little over a minute
 ----
 
-format makes 1.44 MB disks only; a 720 KB disk is formatted on the
-Pico's USB line. The line runs at 19200 baud: reading takes about 1.35
-kB/s - the shell loads in five and a half seconds - and writing about
-0.8 kB/s. Files written get the time of the clock, as on the card. A
-disk can be changed while no file is open on it.
+format makes 1.44 MB disks, and on a 5.25" drive 720 KB ones; a 720 KB
+disk for a 3.5" drive is formatted on the Pico's USB line. Sectors that do
+not read afterwards are marked bad in the FAT, and no file goes there; only
+track 0 has to be without fault. The line runs
+at 19200 baud: reading takes about 1.35 kB/s - the shell loads in five
+and a half seconds - and writing about 0.8 kB/s. Files written get the
+time of the clock, as on the card. A disk can be changed while no file
+is open on it.
 
 === THE CLOCK
 A DS3231 module (the common ZS-042 and the like) goes on VIA1: SCL on
